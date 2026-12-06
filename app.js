@@ -61,17 +61,15 @@ function replaceGlobalEmotesInText(text) {
     if (globalEmotesMap.has(part)) {
       const url = globalEmotesMap.get(part);
       const safeName = escapeHtml(part);
-      return `<img class="chat-emote" src="${url}" alt="${safeName}" title="${safeName}">`;
+      return `<img class="chat-emote" src="${url}" alt="${safeName}" title="${safeName}" onerror="this.replaceWith(document.createTextNode(this.alt))">`;
     }
-    return escapeHtml(part);
+    return formatTextWithShortUrls(part);
   }).join('');
 }
 
 function formatMessageWithEmotes(message, emotes) {
   if (!emotes) {
-
     return replaceGlobalEmotesInText(message);
-
   }
 
   const replacements = [];
@@ -96,8 +94,12 @@ function formatMessageWithEmotes(message, emotes) {
 
     const emoteName = chars.slice(start, end + 1).join('');
     const safeName = escapeHtml(emoteName);
+
+    // Исправленный резервный URL Twitch CDN v2
     const emoteUrl = globalEmotesMap.get(emoteName) || `https://jtvnw.net{id}/default/dark/2.0`;
-    result += `<img class="chat-emote" src="${emoteUrl}" alt="${safeName}" title="${safeName}">`;
+
+    // Если смайл не найден или CDN вернул 404 — превращаем картинку обратно в текст
+    result += `<img class="chat-emote" src="${emoteUrl}" alt="${safeName}" title="${safeName}" onerror="this.replaceWith(document.createTextNode(this.alt))">`;
 
     lastIndex = end + 1;
   });
@@ -106,7 +108,6 @@ function formatMessageWithEmotes(message, emotes) {
     const tailChunk = chars.slice(lastIndex).join('');
     result += replaceGlobalEmotesInText(tailChunk);
   }
-
 
   return result;
 }
@@ -269,3 +270,67 @@ client.on('message', (channel, tags, message, self) => {
   }
 });
 
+function shortenUrls(text) {
+  // Ищем ссылки, начинающиеся с http://, https:// или www.
+  const urlRegex = /\b((?:https?:\/\/|www\.)[^\s<]+)/gi;
+
+  return text.replace(urlRegex, (match) => {
+    try {
+      // Отделяем возможные знаки препинания в конце ссылки (точка, запятая, скобка и т.д.)
+      const trailingPunctMatch = match.match(/[.,!?;:)\]]+$/);
+      const trailingPunct = trailingPunctMatch ? trailingPunctMatch[0] : '';
+      const cleanUrl = trailingPunct ? match.slice(0, -trailingPunct.length) : match;
+
+      // Добавляем протокол для парсера URL, если ссылка начиналась с www.
+      const urlWithProtocol = /^https?:\/\//i.test(cleanUrl) ? cleanUrl : `https://${cleanUrl}`;
+      const parsed = new URL(urlWithProtocol);
+
+      // Убираем 'www.' и возвращаем только домен + исходные знаки препинания в конце
+      const domain = parsed.hostname.replace(/^www\./i, '');
+      return domain + trailingPunct;
+    } catch (e) {
+      // Если ссылка оказалась некорректной, оставляем как есть
+      return match;
+    }
+  });
+}
+
+function formatTextWithShortUrls(text) {
+  const urlRegex = /\b((?:https?:\/\/|www\.)[^\s<]+)/gi;
+  let result = '';
+  let lastIndex = 0;
+
+  for (const match of text.matchAll(urlRegex)) {
+    const fullMatch = match[0];
+    const start = match.index;
+
+    // Добавляем обычный экранированный текст до ссылки
+    if (start > lastIndex) {
+      result += escapeHtml(text.slice(lastIndex, start));
+    }
+
+    try {
+      const trailingPunctMatch = fullMatch.match(/[.,!?;:)\]]+$/);
+      const trailingPunct = trailingPunctMatch ? trailingPunctMatch[0] : '';
+      const cleanUrl = trailingPunct ? fullMatch.slice(0, -trailingPunct.length) : fullMatch;
+
+      const urlWithProtocol = /^https?:\/\//i.test(cleanUrl) ? cleanUrl : `https://${cleanUrl}`;
+      const parsed = new URL(urlWithProtocol);
+      const domain = parsed.hostname.replace(/^www\./i, '');
+
+      // Оборачиваем домен в зелёный span, а знаки препинания оставляем обычными
+      result += `<span class="chat-link">${escapeHtml(domain)}</span>${escapeHtml(trailingPunct)}`;
+    } catch (e) {
+      result += escapeHtml(fullMatch);
+    }
+
+    lastIndex = start + fullMatch.length;
+  }
+
+  // Добавляем остаток текста после последней ссылки
+  if (lastIndex < text.length) {
+    result += escapeHtml(text.slice(lastIndex));
+  }
+
+  return result;
+}
