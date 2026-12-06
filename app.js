@@ -235,6 +235,11 @@ setInterval(() => {
     isFlipped = !isFlipped;
     card.classList.toggle('is-flipped', isFlipped);
     timeLeft = isFlipped ? CONFIG.BACK_SECONDS : CONFIG.CHAT_SECONDS;
+
+    // Обновляем топ донатеров сразу после возврата на чат (в фоне, без наложения на анимацию)
+    if (!isFlipped) {
+      updateDonateXData();
+    }
   }
 
 }, 1000);
